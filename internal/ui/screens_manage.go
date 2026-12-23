@@ -525,6 +525,24 @@ func (s *settingsScreen) rebuild() {
 				return s.save()
 			}, "leave blank to use `mpv` from PATH", "detected: "+orDash(store.DetectMpv()))
 		}},
+		{label: "movie mpv command", sub: "sent to mpv once per window when a movie first plays", badge: orDash(c.MpvCmdMovie), act: func() tea.Cmd {
+			return s.prompt("movie mpv command", "apply-profile movie", ctx.cfg.MpvCmdMovie, func(v string) tea.Cmd {
+				ctx.cfg.MpvCmdMovie = strings.TrimSpace(v)
+				return s.save()
+			}, "an input.conf line, sent once when a movie starts on an mpv window")
+		}},
+		{label: "show mpv command", sub: "sent to mpv once per window when a show first plays", badge: orDash(c.MpvCmdShow), act: func() tea.Cmd {
+			return s.prompt("show mpv command", "apply-profile show", ctx.cfg.MpvCmdShow, func(v string) tea.Cmd {
+				ctx.cfg.MpvCmdShow = strings.TrimSpace(v)
+				return s.save()
+			}, "an input.conf line, sent once when a show starts on an mpv window")
+		}},
+		{label: "anime mpv command", sub: "sent to mpv once per window when an anime first plays", badge: orDash(c.MpvCmdAnime), act: func() tea.Cmd {
+			return s.prompt("anime mpv command", "script-binding anime-profile", ctx.cfg.MpvCmdAnime, func(v string) tea.Cmd {
+				ctx.cfg.MpvCmdAnime = strings.TrimSpace(v)
+				return s.save()
+			}, "an input.conf line, sent once when an anime starts on an mpv window")
+		}},
 		{label: "preferred quality", sub: "streams matching this sort first, earlier terms first", badge: orDash(c.PreferredQuality), act: func() tea.Cmd {
 			return s.prompt("preferred quality", `"1080p HDR", 1080p, kitsune`, ctx.cfg.PreferredQuality, func(v string) tea.Cmd {
 				ctx.cfg.PreferredQuality = v

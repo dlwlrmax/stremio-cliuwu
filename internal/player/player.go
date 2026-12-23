@@ -150,6 +150,8 @@ type Player struct {
 
 	queued     *PlayRequest           // plays automatically when the current file ends
 	replacing  bool                   // suppress the end-file/stop that a replace generates
+	restarted  bool                   // playback has started on the current file
+	kindSent   bool                   // the kind's mpv command has gone to this mpv window
 	prefetched bool                   // next episode already surfaced for this request
 	ended      bool                   // the current file played to its end
 	menu       *subMenu               // the subtitle list on screen in mpv, if any
@@ -346,6 +348,7 @@ func (p *Player) connect() error {
 	p.mu.Lock()
 	p.conn = c
 	p.state.Alive = true
+	p.kindSent = false
 	p.mu.Unlock()
 
 	go p.readLoop(c)
@@ -602,6 +605,12 @@ func (p *Player) dispatch(m map[string]any) {
 		p.onProperty(name, m["data"])
 	case "file-loaded":
 		p.onFileLoaded()
+	case "playback-restart":
+		p.mu.Lock()
+		p.restarted = !p.replacing
+		cmd := p.takeKindCommand()
+		p.mu.Unlock()
+		p.sendKindCommand(cmd)
 	case "end-file":
 		reason, _ := m["reason"].(string)
 		p.onEndFile(reason)
@@ -613,7 +622,7 @@ func (p *Player) dispatch(m map[string]any) {
 }
 
 func (p *Player) onProperty(name string, data any) {
-	showID := ""
+	showID, kindCmd := "", ""
 	pickShow, pickSid, pickGen, pickSeq := "", 0, uint64(0), uint64(0)
 	audioShow, audioAid, audioGen, audioSeq := "", 0, uint64(0), uint64(0)
 	p.mu.Lock()
@@ -663,6 +672,7 @@ func (p *Player) onProperty(name string, data any) {
 		}
 	}
 
+	kindCmd = p.takeKindCommand()
 	st := p.state
 	now := p.now
 
@@ -694,6 +704,7 @@ func (p *Player) onProperty(name string, data any) {
 	}
 	p.mu.Unlock()
 
+	p.sendKindCommand(kindCmd)
 	if showID != "" {
 		go store.SetSubPref(showID, store.SubOff, "")
 	}
@@ -717,6 +728,7 @@ func (p *Player) onProperty(name string, data any) {
 func (p *Player) onFileLoaded() {
 	p.mu.Lock()
 	p.replacing = false
+	p.restarted = false
 	p.state.Loading = false
 	seek := p.seekTo
 	p.seekTo = 0
@@ -1446,6 +1458,56 @@ func (p *Player) onEndFile(reason string) {
 	p.mu.Unlock()
 }
 
+// kindCommand is the setting's mpv command for what req is: anime, a movie
+// or a show.
+func kindCommand(req *PlayRequest, cfg store.AppConfig) string {
+	var cmd string
+	switch {
+	case req == nil:
+	case req.Entry.Source == "anime":
+		cmd = cfg.MpvCmdAnime
+	case req.MediaType == "movie":
+		cmd = cfg.MpvCmdMovie
+	case req.MediaType == "series":
+		cmd = cfg.MpvCmdShow
+	}
+	cmd = strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(cmd))
+	if strings.HasPrefix(cmd, "{") {
+		return "" // mpv would read it as JSON
+	}
+	return cmd
+}
+
+// takeKindCommand returns the kind's mpv command once per mpv window, when
+// the first real file starts playing. Callers hold the lock.
+func (p *Player) takeKindCommand() string {
+	if p.kindSent || !p.restarted || p.replacing || p.state.Duration <= 0 {
+		return ""
+	}
+	cmd := kindCommand(p.now, p.cfg)
+	if cmd != "" {
+		p.kindSent = true
+	}
+	return cmd
+}
+
+// sendKindCommand writes cmd as an input.conf line, which mpv runs without
+// a reply.
+func (p *Player) sendKindCommand(cmd string) {
+	if cmd == "" {
+		return
+	}
+	p.mu.Lock()
+	c := p.conn
+	p.mu.Unlock()
+	if c == nil {
+		return
+	}
+	p.wmu.Lock()
+	c.Write([]byte(cmd + "\n"))
+	p.wmu.Unlock()
+}
+
 // ── Public controls ───────────────────────────────────────────────────────────
 
 // Play returns a tea.Cmd so screens can fire it without blocking the UI.
@@ -1462,6 +1524,7 @@ func (p *Player) play(req PlayRequest) tea.Msg {
 	p.mu.Lock()
 	prev, prevSt := p.now, p.state
 	p.replacing = true
+	p.restarted = false
 	p.prefetched = false
 	p.ended = false
 	p.autoSubbed = false

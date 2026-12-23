@@ -12,6 +12,9 @@ const configVersion = 17
 type AppConfig struct {
 	Version          int    `json:"version"`
 	MpvPath          string `json:"mpv_path"`
+	MpvCmdMovie      string `json:"mpv_cmd_movie,omitempty"`
+	MpvCmdShow       string `json:"mpv_cmd_show,omitempty"`
+	MpvCmdAnime      string `json:"mpv_cmd_anime,omitempty"`
 	PreferredQuality string `json:"preferred_quality"`
 	SubtitleLang     string `json:"subtitle_lang"`
 	AudioLang        string `json:"audio_lang"`
