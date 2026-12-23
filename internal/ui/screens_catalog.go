@@ -33,6 +33,10 @@ func newCatalogPicker(kind, title string) *catalogPickerScreen {
 }
 
 func (s *catalogPickerScreen) Init() tea.Cmd { return nil }
+func (s *catalogPickerScreen) addonsReady() tea.Cmd {
+	s.rebuild()
+	return nil
+}
 func (s *catalogPickerScreen) Title() string { return s.title }
 func (s *catalogPickerScreen) Typing() bool  { return s.list.Typing() }
 
@@ -317,6 +321,9 @@ func warmPosters(addons []stremio.Addon, metas []stremio.Meta, posterSize string
 }
 
 func (s *catalogScreen) Init() tea.Cmd {
+	if ctx.loading {
+		return s.busy.start("waiting for addons…")
+	}
 	// Some addons won't serve a catalog at all without a genre, so ask before
 	// firing off a request that can only fail.
 	if s.ref.NeedsGenre && s.genre == "" && len(s.ref.Genres) > 0 {
@@ -326,6 +333,13 @@ func (s *catalogScreen) Init() tea.Cmd {
 		}))
 	}
 	return s.loadPage(0)
+}
+
+func (s *catalogScreen) addonsReady() tea.Cmd {
+	if s.loaded || s.awaitingGenre {
+		return nil
+	}
+	return s.Init()
 }
 
 func (s *catalogScreen) setGenre(g string) tea.Cmd {
@@ -338,6 +352,9 @@ func (s *catalogScreen) setGenre(g string) tea.Cmd {
 
 func (s *catalogScreen) loadPage(skip int) tea.Cmd {
 	s.id = newAsyncID()
+	if ctx.loading {
+		return s.busy.start("waiting for addons…")
+	}
 	s.loadingMore = skip > 0
 	s.awaitingGenre = false
 	id, ref, genre := s.id, s.ref, s.genre
@@ -628,12 +645,22 @@ func (s *searchScreen) prefetchPosters() tea.Cmd {
 }
 
 func (s *searchScreen) Init() tea.Cmd {
+	if ctx.loading {
+		return s.busy.start("waiting for addons…")
+	}
 	id, q := s.id, s.query
 	addons := ctx.Addons()
 	return tea.Batch(
 		s.busy.start("searching…"),
 		func() tea.Msg { return searchMsg{id: id, metas: stremio.Search(addons, q)} },
 	)
+}
+
+func (s *searchScreen) addonsReady() tea.Cmd {
+	if s.loaded {
+		return nil
+	}
+	return s.Init()
 }
 
 func (s *searchScreen) Title() string { return "search" }
@@ -820,7 +847,9 @@ func (s *searchScreen) View() string {
 func searchPrompt() *promptScreen {
 	n := len(stremio.SearchCatalogs(ctx.Addons()))
 	help := fmt.Sprintf("queries %d searchable catalog(s) from your addons", n)
-	if n == 0 {
+	if ctx.loading {
+		help = "addons are still loading — the search will run once they're ready"
+	} else if n == 0 {
 		help = "none of your addons expose a searchable catalog"
 	}
 	return newPrompt("search", "title…", "", func(q string) tea.Cmd {
@@ -854,6 +883,9 @@ func openMeta(m stremio.Meta, season int) screen {
 // browseKind opens the catalogs for a menu bucket, skipping the picker when
 // there's only one catalog to pick.
 func browseKind(kind, title string) tea.Cmd {
+	if ctx.loading {
+		return toast("addons are still loading…")
+	}
 	refs := stremio.CatalogsOfKind(ctx.Addons(), kind)
 	switch len(refs) {
 	case 0:

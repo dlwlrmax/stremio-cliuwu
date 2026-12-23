@@ -63,6 +63,9 @@ func (s *seasonScreen) layout() {
 func (s *seasonScreen) syncInfo() tea.Cmd { return s.info.Show(s.show) }
 
 func (s *seasonScreen) Init() tea.Cmd {
+	if ctx.loading {
+		return s.busy.start("waiting for addons…")
+	}
 	id, m := s.id, s.show
 	return tea.Batch(
 		s.busy.start("fetching episode list…"),
@@ -86,6 +89,13 @@ func (s *seasonScreen) Init() tea.Cmd {
 			return seriesMetaMsg{id: id, sm: sm, seasons: seasons}
 		},
 	)
+}
+
+func (s *seasonScreen) addonsReady() tea.Cmd {
+	if s.loaded {
+		return nil
+	}
+	return s.Init()
 }
 
 func (s *seasonScreen) Title() string { return s.show.Name }
@@ -352,6 +362,9 @@ func (s *episodeScreen) syncInfo() tea.Cmd {
 }
 
 func (s *episodeScreen) Init() tea.Cmd {
+	if ctx.loading {
+		return s.busy.start("waiting for addons…")
+	}
 	id, m, sm, season := s.id, s.show, s.sm, s.season
 	return tea.Batch(
 		s.busy.start("loading episodes…"),
@@ -359,6 +372,13 @@ func (s *episodeScreen) Init() tea.Cmd {
 			return episodesMsg{id: id, eps: stremio.GetSeasonEpisodes(m, season, sm, ctx.cfg.OmdbKey)}
 		},
 	)
+}
+
+func (s *episodeScreen) addonsReady() tea.Cmd {
+	if s.loaded {
+		return nil
+	}
+	return s.Init()
 }
 
 func (s *episodeScreen) Title() string { return format.SeasonLabel(s.season) }

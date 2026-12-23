@@ -159,6 +159,11 @@ type rebuildable interface{ rebuild() }
 // resyncable is any screen with an info panel to refresh.
 type resyncable interface{ syncInfo() tea.Cmd }
 
+// addonWaiter is a screen whose data comes from addon manifests. It must not
+// fetch before the manifests arrive; addonsReady kicks off the fetch that was
+// held back so an empty result is never cached as the real answer.
+type addonWaiter interface{ addonsReady() tea.Cmd }
+
 func push(s screen) tea.Cmd       { return func() tea.Msg { return pushMsg{s} } }
 func pop() tea.Cmd                { return func() tea.Msg { return popMsg{1} } }
 func popN(n int) tea.Cmd          { return func() tea.Msg { return popMsg{n} } }
@@ -361,9 +366,15 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case addonsReadyMsg:
 		ctx.setAddons(m.Addons)
 		ctx.loading = false
+		var ready []tea.Cmd
 		for _, sc := range a.stack {
 			if r, ok := sc.(rebuildable); ok {
 				r.rebuild()
+			}
+			if w, ok := sc.(addonWaiter); ok {
+				if c := w.addonsReady(); c != nil {
+					ready = append(ready, c)
+				}
 			}
 		}
 		// Delegated as well as broadcast: anything that tried to fetch before
@@ -375,7 +386,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.startup = nil
 			cmd = tea.Batch(cmd, start())
 		}
-		return a, tea.Batch(cmd, retryFailedCmd())
+		return a, tea.Batch(cmd, retryFailedCmd(), tea.Batch(ready...))
 
 	case addonsRecoveredMsg:
 		if m.gen != ctx.gen {

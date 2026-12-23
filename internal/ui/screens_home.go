@@ -41,7 +41,12 @@ func (s *menuScreen) layout() {
 	s.panel.SetSize(PaneWidth(s.w), s.h)
 }
 
-func (s *menuScreen) Init() tea.Cmd { return s.fetchTargetInfo() }
+func (s *menuScreen) Init() tea.Cmd {
+	if ctx.loading {
+		return nil
+	}
+	return s.fetchTargetInfo()
+}
 
 // syncInfo satisfies resyncable, so returning to the menu reloads the panel's
 // synopsis. Deleting a history entry changes what w resumes, and without this
@@ -291,6 +296,11 @@ func (s *menuScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		return s, s.fetchTargetInfo()
 
 	case tea.KeyMsg:
+		if ctx.loading {
+			// Nothing is usable yet; wait for the addon manifests instead of
+			// letting a key press land on a hidden or still-empty menu.
+			return s, nil
+		}
 		// Numbers open a panel entry directly, so there's no second cursor to
 		// move around and no focus to switch between halves.
 		if k := m.String(); len(k) == 1 && k[0] >= '1' && k[0] <= '9' && s.panel.On() {
@@ -324,6 +334,9 @@ func (s *menuScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 }
 
 func (s *menuScreen) View() string {
+	if ctx.loading {
+		return "\n\n  " + stSub.Render("loading addons…")
+	}
 	if s.panel.On() && !s.panel.Split(s.w) {
 		return s.list.View() // too narrow to split; the menu wins
 	}

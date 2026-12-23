@@ -118,8 +118,11 @@ func (s *streamScreen) reload() tea.Cmd {
 }
 
 func (s *streamScreen) load() tea.Cmd {
-	s.id = newAsyncID()
 	s.loaded = false
+	if ctx.loading {
+		return s.busy.start("waiting for addons…")
+	}
+	s.id = newAsyncID()
 	id := s.id
 	mt, vid := s.target.MediaType, s.target.fetchID()
 	addons := ctx.StreamAddons()
@@ -129,6 +132,13 @@ func (s *streamScreen) load() tea.Cmd {
 			return streamsMsg{id: id, streams: stremio.GetStreams(addons, mt, vid)}
 		},
 	)
+}
+
+func (s *streamScreen) addonsReady() tea.Cmd {
+	if s.loaded {
+		return nil
+	}
+	return s.load()
 }
 
 // fetchID is the id stream addons are asked for.
