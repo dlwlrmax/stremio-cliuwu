@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or upgrades stremio-cliuwu on Linux and macOS:
 #
-#   curl -fsSL https://raw.githubusercontent.com/ilovealienz/stremio-cliuwu/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/dlwlrmax/stremio-cliuwu/main/install.sh | sh
 #
 # STREMIO_CLIUWU_INSTALL_DIR sets the folder (default ~/.local/bin) and
 # STREMIO_CLIUWU_VERSION a release tag to install instead of the latest.
@@ -10,7 +10,7 @@
 set -eu
 
 main() {
-	repo=https://github.com/ilovealienz/stremio-cliuwu
+	repo=https://github.com/dlwlrmax/stremio-cliuwu
 	name=stremio-cliuwu
 
 	case "$(uname -s)" in

@@ -1,6 +1,6 @@
 # Installs or upgrades stremio-cliuwu on Windows:
 #
-#   irm https://raw.githubusercontent.com/ilovealienz/stremio-cliuwu/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/dlwlrmax/stremio-cliuwu/main/install.ps1 | iex
 #
 # $env:STREMIO_CLIUWU_INSTALL_DIR sets the folder (default
 # %LOCALAPPDATA%\Programs\stremio-cliuwu) and $env:STREMIO_CLIUWU_VERSION a
@@ -22,7 +22,7 @@ function Install-StremioCliuwu {
     if ($arch -notin 'AMD64', 'ARM64') { throw "no build for $arch Windows" }
 
     $name = 'stremio-cliuwu'
-    $repo = 'https://github.com/ilovealienz/stremio-cliuwu'
+    $repo = 'https://github.com/dlwlrmax/stremio-cliuwu'
     $asset = "$name-windows-amd64.exe"
 
     $version = $env:STREMIO_CLIUWU_VERSION

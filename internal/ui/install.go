@@ -20,7 +20,7 @@ import (
 )
 
 var (
-	releaseDownloadBase       = "https://github.com/ilovealienz/stremio-cliuwu/releases/download/"
+	releaseDownloadBase       = "https://github.com/dlwlrmax/stremio-cliuwu/releases/download/"
 	releaseExecutable         = os.Executable
 	releaseRename             = os.Rename
 	releaseOnWindows          = runtime.GOOS == "windows"

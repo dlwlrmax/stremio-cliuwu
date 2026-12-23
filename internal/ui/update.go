@@ -12,7 +12,7 @@ import (
 
 // The releases API needs no auth for a public repo and returns the tag of the
 // newest release, which is all we need — the tag is the version.
-const releasesURL = "https://api.github.com/repos/ilovealienz/stremio-cliuwu/releases/latest"
+const releasesURL = "https://api.github.com/repos/dlwlrmax/stremio-cliuwu/releases/latest"
 
 type updateState int
 

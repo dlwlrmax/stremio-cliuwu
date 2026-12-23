@@ -9,11 +9,11 @@ CLICK SCREENSHOT FOR VIDEO DEMO
 
 ## Install
 
-Grab a binary from [releases](https://github.com/ilovealienz/stremio-cliuwu/releases),
+Grab a binary from [releases](https://github.com/dlwlrmax/stremio-cliuwu/releases),
 or build it yourself:
 
 ```
-git clone https://github.com/ilovealienz/stremio-cliuwu
+git clone https://github.com/dlwlrmax/stremio-cliuwu
 cd stremio-cliuwu
 go build -o stremio-cliuwu .
 ```
@@ -165,7 +165,7 @@ can change in settings. Progress shows at the bottom wherever you are.
 
 I daily drive this on Linux, so that's what gets the most use. Windows works
 fine as far as I can tell, it just doesn't get tested as much — if you hit
-something odd there, [open an issue](https://github.com/ilovealienz/stremio-cliuwu/issues)
+something odd there, [open an issue](https://github.com/dlwlrmax/stremio-cliuwu/issues)
 and I'll take a look.
 
 Worth knowing on Windows: use Windows Terminal rather than the old `cmd`
