@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -98,6 +99,13 @@ func Run(args []string, buildVersion string) {
 	if !run {
 		return
 	}
+
+	// Stop a second copy before it can share mpv or overwrite history.
+	if err := store.LockInstance(); errors.Is(err, store.ErrRunning) {
+		fmt.Fprintln(os.Stderr, appName+" is already running in another terminal")
+		os.Exit(1)
+	}
+	defer store.UnlockInstance()
 
 	cfg := store.LoadConfig()
 	applyAccent(cfg.Accent)
