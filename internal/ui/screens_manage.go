@@ -446,6 +446,27 @@ type settingsScreen struct {
 	update updateInfo
 }
 
+// installing is set while an update downloads, so leaving and reopening
+// settings can't start a second one.
+var installing bool
+
+type installedMsg struct {
+	tag string
+	err error
+}
+
+// installedToast reports how an update went, whichever screen is open by then.
+func installedToast(m installedMsg) tea.Cmd {
+	installing = false
+	switch {
+	case isUpdateUpToDate(m.err):
+		return toast("already the latest release")
+	case m.err != nil:
+		return toastErr(m.err.Error())
+	}
+	return toast("updated to " + m.tag + " — restart to use it")
+}
+
 func newSettingsScreen() *settingsScreen {
 	s := &settingsScreen{list: newList()}
 	s.rebuild()
@@ -469,8 +490,8 @@ func (s *settingsScreen) SetSize(w, h int) {
 
 func (s *settingsScreen) Footer() string {
 	pairs := [][2]string{{"enter", "edit / toggle"}}
-	if s.update.State == updateAvailable {
-		pairs = append(pairs, [2]string{"u", "open the release"})
+	if s.update.State == updateAvailable && !installing {
+		pairs = append(pairs, [2]string{"u", "update"})
 	}
 	pairs = append(pairs, [2]string{"b/esc", "back"})
 	return keyHint(pairs...)
@@ -845,6 +866,16 @@ func (s *settingsScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		return s, nil
 	}
 
+	if m, ok := msg.(installedMsg); ok {
+		switch {
+		case isUpdateUpToDate(m.err):
+			s.update.State = updateCurrent
+		case m.err == nil:
+			s.update = updateInfo{State: updateInstalled, Latest: m.tag}
+		}
+		return s, nil
+	}
+
 	if m, ok := msg.(store.StremioSyncDoneMsg); ok {
 		s.rebuild()
 		if m.Err != nil {
@@ -867,13 +898,12 @@ func (s *settingsScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		switch k.String() {
 		case "u":
-			// Only when there's somewhere to go — an unadvertised key that
-			// does nothing is worse than no key.
-			if s.update.State == updateAvailable && s.update.URL != "" {
-				if err := openURL(s.update.URL); err != nil {
-					return s, toastErr("couldn't open the release page")
-				}
-				return s, toast("opened the release page")
+			if s.update.State == updateAvailable && !installing {
+				installing = true
+				return s, tea.Batch(toast("updating to "+s.update.Latest+"…"), func() tea.Msg {
+					tag, err := InstallUpdate(nil)
+					return installedMsg{tag, err}
+				})
 			}
 		case "enter":
 			if i := s.list.Selected(); i >= 0 && i < len(s.rows) && s.rows[i].act != nil {

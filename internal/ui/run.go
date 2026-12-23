@@ -45,6 +45,11 @@ func parseArgs(args []string) (launchOpts, bool) {
 		case "--version", "-v":
 			fmt.Printf("%s %s\n", appName, version)
 			return o, false
+		case "--update", "-u":
+			if !selfUpdate() {
+				os.Exit(1)
+			}
+			return o, false
 		case "--config":
 			fmt.Println(paths.ConfigDir())
 			return o, false
@@ -95,6 +100,7 @@ func startupCmd(o launchOpts) tea.Cmd {
 // Run is the whole program: parse args, build the app, run the UI, clean up.
 func Run(args []string, buildVersion string) {
 	version = buildVersion
+	removeOldBinary()
 	opts, run := parseArgs(args)
 	if !run {
 		return
@@ -221,6 +227,21 @@ func Run(args []string, buildVersion string) {
 	fmt.Printf("\n  %s  %s\n\n", accent(appName), grey("bye ♡"))
 }
 
+func selfUpdate() bool {
+	fmt.Println("Checking for a newer release...")
+	tag, err := InstallUpdate(func(s string) { fmt.Println(s) })
+	switch {
+	case isUpdateUpToDate(err):
+		fmt.Printf("%s %s is the latest release.\n", appName, version)
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return false
+	default:
+		fmt.Printf("Updated %s from %s to %s.\n", appName, version, strings.TrimPrefix(tag, "v"))
+	}
+	return true
+}
+
 func usage() {
 	fmt.Printf(`%s %s
 
@@ -235,6 +256,7 @@ func usage() {
     -m,  --movies          movies
     -t,  --shows           tv shows
     -a,  --anime           anime
+    -u,  --update          update to the latest release
     -v,  --version         print version
          --config          print the config directory
     -h,  --help            this

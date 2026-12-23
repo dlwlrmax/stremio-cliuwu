@@ -20,7 +20,8 @@ const (
 	updateUnknown updateState = iota
 	updateCurrent
 	updateAvailable
-	updateAhead // running a build newer than the last release
+	updateAhead     // running a build newer than the last release
+	updateInstalled // latest release replaced this binary; used from next start
 )
 
 type updateInfo struct {
@@ -164,6 +165,8 @@ func (u updateInfo) Line() string {
 		return bad("● "+u.Latest+" available") + stHint.Render("  ·  u to open")
 	case updateAhead:
 		return stWarn.Render("● unreleased build") + stHint.Render("  ·  latest is "+u.Latest)
+	case updateInstalled:
+		return good("● updated to " + u.Latest + " — restart to use it")
 	}
 	return ""
 }
