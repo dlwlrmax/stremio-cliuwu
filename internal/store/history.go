@@ -27,10 +27,12 @@ import (
 //
 // Now a show is stored once and an episode carries only what differs from the
 // default: 19 bytes for a watched one. Reads never touch disk, and writes are
-// debounced, turning ~1300 KB/s into about 6 KB every fifteen seconds.
+// debounced, turning ~1300 KB/s into a few KB every couple of seconds. The
+// delay is deliberately short: a crash or kill mid-episode should lose at
+// most the last position tick, never fifteen seconds of progress.
 
 const (
-	flushDelay    = 15 * time.Second
+	flushDelay    = 2 * time.Second
 	defaultRecent = 300 // fallback when the setting is unreadable
 	HistoryVer    = 3
 )
@@ -488,17 +490,21 @@ func MarkPositionFinal(videoID string) {
 	}
 
 	Hist.mu.Lock()
-	defer Hist.mu.Unlock()
 	Hist.load()
 
 	ref, ok := Hist.byVideo[videoID]
-	if !ok {
-		return
+	if ok {
+		if e := Hist.ep(ref.showID, ref.key); e != nil {
+			e.M = time.Now().Unix()
+		}
+		Hist.touch()
 	}
-	if e := Hist.ep(ref.showID, ref.key); e != nil {
-		e.M = time.Now().Unix()
+	Hist.mu.Unlock()
+	if ok {
+		// The file just ended or was closed; make the final position durable
+		// now rather than waiting for the debounce timer.
+		Hist.Flush()
 	}
-	Hist.touch()
 }
 
 // SetWatchedByEpisode marks an episode watched or unwatched, creating the

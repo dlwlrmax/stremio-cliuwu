@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"stremio-cliuwu/internal/paths"
+	"strings"
 	"testing"
 	"time"
 )
@@ -148,5 +149,25 @@ func TestAutoPlayNextDefaultsOnAndStaysOff(t *testing.T) {
 	old.AutoPlayNext = false
 	if old.SetDefaults(); old.AutoPlayNext {
 		t.Error("SetDefaults turned autoplay back on after the user turned it off")
+	}
+}
+
+func TestMarkPositionFinalFlushesToDisk(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	old := Hist
+	t.Cleanup(func() { Hist = old })
+	Hist = &HistoryStore{}
+
+	e := HistoryEntry{Name: "Film", ID: "tt1", Type: "movie", VideoID: "tt1"}
+	AddHistory(e, 100)
+	UpdatePosition("tt1", 42, 100)
+	MarkPositionFinal("tt1")
+
+	b, err := os.ReadFile(paths.HistFile())
+	if err != nil {
+		t.Fatalf("history not written: %v", err)
+	}
+	if !strings.Contains(string(b), `"p":42`) {
+		t.Fatalf("final position missing from disk: %s", b)
 	}
 }

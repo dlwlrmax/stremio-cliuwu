@@ -468,6 +468,7 @@ func (p *Player) gone() {
 
 	if now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && !isErrorClip(now, st.Duration) {
 		store.UpdatePosition(now.VideoID, st.Pos, st.Duration)
+		store.FlushHistory()
 	}
 	p.emit(StateMsg{})
 }
@@ -1620,6 +1621,7 @@ func (p *Player) play(req PlayRequest) tea.Msg {
 
 	if prev != nil && prevSt.Duration > 0 && prevSt.Pos > 0 && !prevSt.ErrorClip && !isErrorClip(prev, prevSt.Duration) {
 		store.UpdatePosition(prev.VideoID, prevSt.Pos, prevSt.Duration)
+		store.FlushHistory()
 	}
 	if req.Entry.ID != "" {
 		store.AddHistory(req.Entry, histMax)
@@ -1672,7 +1674,7 @@ func (p *Player) Stop() tea.Cmd {
 		p.state = State{Alive: st.Alive}
 		p.mu.Unlock()
 
-		if now != nil && st.Duration > 0 && st.Pos > 0 {
+		if now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && !isErrorClip(now, st.Duration) {
 			store.UpdatePosition(now.VideoID, st.Pos, st.Duration)
 			store.MarkPositionFinal(now.VideoID)
 		}
@@ -1706,7 +1708,8 @@ func (p *Player) Shutdown() {
 	p.mu.Lock()
 	now, st := p.now, p.state
 	p.mu.Unlock()
-	if now != nil && st.Duration > 0 && st.Pos > 0 {
+	if now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && !isErrorClip(now, st.Duration) {
 		store.UpdatePosition(now.VideoID, st.Pos, st.Duration)
+		store.FlushHistory()
 	}
 }
