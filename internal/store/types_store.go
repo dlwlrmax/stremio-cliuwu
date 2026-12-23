@@ -54,6 +54,7 @@ type AppConfig struct {
 
 	DownloadDir     string `json:"download_dir"`
 	DownloadFolders bool   `json:"download_folders"`
+	Aria2           bool   `json:"aria2,omitempty"`
 	MoviePattern    string `json:"movie_pattern"`
 	EpisodePattern  string `json:"episode_pattern"`
 	DateFormat      string `json:"date_format"`

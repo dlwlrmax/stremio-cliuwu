@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strconv"
+	"stremio-cliuwu/internal/download"
 	"stremio-cliuwu/internal/format"
 	"stremio-cliuwu/internal/langs"
 	"stremio-cliuwu/internal/paths"
@@ -475,6 +476,13 @@ func (s *settingsScreen) Footer() string {
 	return keyHint(pairs...)
 }
 
+func aria2Badge(on bool) string {
+	if on && !download.Aria2Found() {
+		return bad("on · not installed")
+	}
+	return onOff(on)
+}
+
 func onOff(b bool) string {
 	if b {
 		return good("on")
@@ -727,6 +735,13 @@ func (s *settingsScreen) rebuild() {
 		}},
 		{label: "organise downloads", sub: "off saves everything flat", badge: onOff(c.DownloadFolders), act: func() tea.Cmd {
 			ctx.cfg.DownloadFolders = !ctx.cfg.DownloadFolders
+			return s.save()
+		}},
+		{label: "use aria2c", sub: bad("4 connections per file · at your own risk, some debrid services may flag accounts for it"), badge: aria2Badge(c.Aria2), act: func() tea.Cmd {
+			ctx.cfg.Aria2 = !ctx.cfg.Aria2
+			if ctx.cfg.Aria2 && !download.Aria2Found() {
+				return tea.Batch(s.save(), toastErr("aria2c isn't installed — downloads will fail until it is"))
+			}
 			return s.save()
 		}},
 		{label: "movie filename", sub: orDash(c.MoviePattern), act: func() tea.Cmd {
