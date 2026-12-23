@@ -153,7 +153,7 @@ func Run(args []string, buildVersion string) {
 	// The call has to sit inside the closure: arguments of a bare
 	// `go f(g())` are evaluated by the caller, which would run LoadAddons on
 	// this goroutine before the program ever started.
-	go func() { prog.Send(addonsReadyMsg{Addons: stremio.LoadAddons(refs)}) }()
+	go func() { prog.Send(addonsReadyMsg{Addons: stremio.LoadAddonsCached(refs)}) }()
 
 	// Index only — no folder walk at startup. R on the downloads screen
 	// rescans when the index and the disk have drifted apart.

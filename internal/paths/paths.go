@@ -42,6 +42,10 @@ func AudioPrefsFile() string { return filepath.Join(ConfigDir(), "audio_prefs.js
 func BingeFile() string      { return filepath.Join(ConfigDir(), "binge.json") }
 func DownloadsFile() string  { return filepath.Join(ConfigDir(), "downloads.json") }
 
+// ManifestsFile caches the last good manifest of every addon, so a slow or
+// rate-limited addon still loads at startup.
+func ManifestsFile() string { return filepath.Join(ConfigDir(), "manifests.json") }
+
 // AccountFile holds the stremio authKey, so it gets the same 0600 treatment as
 // addons.json.
 func AccountFile() string { return filepath.Join(ConfigDir(), "account.json") }

@@ -6,6 +6,7 @@ import (
 	"stremio-cliuwu/internal/stremio"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -105,19 +106,95 @@ func Cached(s stremio.Stream) int {
 // matchWords flattens a release name so terms can be matched against it.
 //
 // Release naming has no agreed separator — the same tag turns up as "AI
-// Upscale", "AI.Upscale" and "Ai_Upscaled" depending on who packed it. Every
-// separator becomes a space, so one term covers all of them, and the result
-// is padded so callers can anchor to word boundaries.
+// Upscale", "AI.Upscale" and "Ai_Upscaled" depending on who packed it. Anything
+// but a letter or digit separates, so emoji and brackets glued to a word in an
+// addon's format don't hide it.
 func matchWords(s string) string {
-	s = strings.ToLower(s)
-	s = strings.Map(func(r rune) rune {
-		switch r {
-		case '.', '_', '-', '[', ']', '(', ')', '{', '}', ',', '+', '/', ':':
-			return ' '
+	return " " + strings.Join(strings.Fields(strings.Map(foldRune, s)), " ") + " "
+}
+
+// smallCaps are the letters AIOStreams' smallcaps formatting uses.
+var smallCaps = map[rune]rune{}
+
+func init() {
+	for i, r := range []rune("ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ") {
+		smallCaps[r] = 'a' + rune(i)
+	}
+}
+
+func foldRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		switch {
+		case 'a' <= r && r <= 'z', '0' <= r && r <= '9':
+			return r
+		case 'A' <= r && r <= 'Z':
+			return r + 'a' - 'A'
+		}
+		return ' '
+	}
+	switch {
+	case r == '\u200b': // zero-width space
+		return ' '
+	case unicode.Is(unicode.Cf, r), 0xfe00 <= r && r <= 0xfe0f:
+		return -1 // zero-width joiners and the like, emoji variation selectors
+	case unicode.IsLetter(r), unicode.IsDigit(r), unicode.In(r, unicode.Mn, unicode.Mc):
+		r = unicode.ToLower(r)
+		if c, ok := smallCaps[r]; ok {
+			return c
 		}
 		return r
-	}, s)
-	return " " + strings.Join(strings.Fields(s), " ") + " "
+	}
+	return ' '
+}
+
+func streamWords(s stremio.Stream) string {
+	return matchWords(s.Name + " " + s.Title + " " + s.Description + " " + s.BehaviorHints.Filename)
+}
+
+// term is a typed term ready to match against matchWords output: whole
+// words, or the start of a word with a trailing *. It has a leading space,
+// and a trailing one unless it's a prefix.
+type term string
+
+func parseTerm(raw string) (term, bool) {
+	t := strings.TrimSpace(raw)
+	prefix := strings.HasSuffix(t, "*")
+	w := strings.TrimSuffix(matchWords(strings.TrimSuffix(t, "*")), " ")
+	if strings.TrimSpace(w) == "" {
+		return "", false
+	}
+	if !prefix {
+		w += " "
+	}
+	return term(w), true
+}
+
+func (t term) in(hay string) bool { return strings.Contains(hay, string(t)) }
+
+// PreferredTerms splits the preferred quality setting on commas. Quotes keep
+// a phrase with a comma in it together.
+func PreferredTerms(setting string) []string {
+	var out []string
+	var cur strings.Builder
+	quoted := false
+	add := func() {
+		if t := strings.TrimSpace(cur.String()); t != "" {
+			out = append(out, t)
+		}
+		cur.Reset()
+	}
+	for _, r := range setting {
+		switch {
+		case r == '"' || r == '“' || r == '”':
+			quoted = !quoted
+		case r == ',' && !quoted:
+			add()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	add()
+	return out
 }
 
 // Blocked reports whether a stream matches any of your blocked terms.
@@ -135,28 +212,9 @@ func Blocked(s stremio.Stream, terms []string) bool {
 	if len(terms) == 0 {
 		return false
 	}
-	hay := matchWords(s.Name + " " + s.Title + " " + s.Description + " " +
-		s.BehaviorHints.Filename)
-
+	hay := streamWords(s)
 	for _, raw := range terms {
-		t := strings.TrimSpace(raw)
-		if t == "" {
-			continue
-		}
-
-		prefix := strings.HasSuffix(t, "*")
-		t = matchWords(strings.TrimSuffix(t, "*"))
-		if t = strings.TrimSuffix(t, " "); t == "" || t == " " {
-			continue
-		}
-
-		if prefix {
-			if strings.Contains(hay, t) { // t still carries its leading space
-				return true
-			}
-			continue
-		}
-		if strings.Contains(hay, t+" ") {
+		if t, ok := parseTerm(raw); ok && t.in(hay) {
 			return true
 		}
 	}
@@ -180,7 +238,12 @@ func Blocked(s stremio.Stream, terms []string) bool {
 // however high you'd placed it. Reordering the list then looked like it did
 // nothing at all for that addon.
 func Sort(streams []stremio.Stream, preferred, binge string, cachedFirst bool) []stremio.Stream {
-	pref := strings.ToUpper(preferred)
+	var terms []term
+	for _, raw := range PreferredTerms(preferred) {
+		if t, ok := parseTerm(raw); ok && len(terms) < 63 {
+			terms = append(terms, t)
+		}
+	}
 
 	// Keys are worked out once per stream: the library and cache checks are
 	// regex matches, and a comparator runs them O(n log n) times over.
@@ -189,7 +252,7 @@ func Sort(streams []stremio.Stream, preferred, binge string, cachedFirst bool) [
 		binge   bool
 		library bool
 		cache   int
-		quality bool
+		quality uint64
 	}
 	ks := make([]keyed, len(streams))
 	for i, s := range streams {
@@ -198,7 +261,14 @@ func Sort(streams []stremio.Stream, preferred, binge string, cachedFirst bool) [
 		if cachedFirst {
 			k.cache = Cached(s)
 		}
-		k.quality = pref != "" && strings.Contains(strings.ToUpper(s.Name+s.Title), pref)
+		if len(terms) > 0 {
+			hay := streamWords(s)
+			for j, t := range terms {
+				if t.in(hay) {
+					k.quality |= 1 << (len(terms) - 1 - j)
+				}
+			}
+		}
 		ks[i] = k
 	}
 
@@ -214,7 +284,7 @@ func Sort(streams []stremio.Stream, preferred, binge string, cachedFirst bool) [
 		case a.cache != b.cache:
 			return a.cache > b.cache
 		}
-		return a.quality && !b.quality
+		return a.quality > b.quality
 	})
 	for i, k := range ks {
 		streams[i] = k.s

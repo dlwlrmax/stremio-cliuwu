@@ -407,7 +407,7 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Fetching manifests takes seconds; doing it here froze the whole UI.
 		return a, func() tea.Msg {
 			refs := stremio.LoadAddonRefs()
-			return addonsReloadedMsg{refs: refs, addons: stremio.LoadAddons(refs)}
+			return addonsReloadedMsg{refs: refs, addons: stremio.LoadAddonsCached(refs)}
 		}
 
 	case addonsReloadedMsg:

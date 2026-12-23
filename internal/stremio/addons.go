@@ -1,8 +1,12 @@
 package stremio
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"stremio-cliuwu/internal/jsonio"
@@ -230,16 +234,39 @@ func fetchAddon(manifestURL string, timeout time.Duration) Addon {
 		a.Err = err
 		return a
 	}
+	// Valid JSON that isn't a manifest, like an addon's {"error": ...} for a
+	// bad key, would otherwise load as an addon that offers nothing.
+	if m := a.Manifest; m.ID == "" && m.Name == "" && len(m.Resources) == 0 && len(m.Catalogs) == 0 {
+		a.Err = errNotManifest
+		return a
+	}
 	if a.Manifest.Name == "" {
 		a.Manifest.Name = RedactURL(manifestURL)
 	}
 	return a
 }
 
+var errNotManifest = errors.New("not an addon manifest")
+
+// unreachable is whether a manifest failed in a way that can pass: slow, down,
+// rate limited or not reachable, rather than answering that the url or key is
+// wrong.
+func unreachable(err error) bool {
+	var he *HTTPError
+	if errors.As(err, &he) {
+		return he.Code >= 500 || he.Code == 408 || he.Code == 429
+	}
+	return err != nil && !errors.Is(err, errNotManifest)
+}
+
 // LoadAddons fetches every enabled manifest concurrently, preserving the
 // configured order. Failed addons come back with Err set rather than being
 // dropped, so the addons screen can show you what's broken.
-func LoadAddons(al AddonList) []Addon {
+func LoadAddons(al AddonList) []Addon { return LoadAddonsWith(al, nil) }
+
+// LoadAddonsWith is LoadAddons, using an addon's saved manifest when it can't
+// be reached.
+func LoadAddonsWith(al AddonList, saved map[string]Manifest) []Addon {
 	var enabled []AddonRef
 	for _, r := range al.Items {
 		if !r.Disabled {
@@ -252,10 +279,45 @@ func LoadAddons(al AddonList) []Addon {
 		wg.Add(1)
 		go func(i int, r AddonRef) {
 			defer wg.Done()
-			out[i] = FetchAddon(r.URL)
+			a := FetchAddon(r.URL)
+			if m, ok := saved[r.URL]; ok && unreachable(a.Err) {
+				a = Addon{TransportURL: r.URL, Manifest: m, Saved: true}
+			}
+			out[i] = a
 		}(i, r)
 	}
 	wg.Wait()
+	return out
+}
+
+// LoadAddonsCached is LoadAddons with a last-good manifest fallback saved on
+// disk. A slow or rate-limited addon loads its previous manifest instead of
+// staying broken for the whole session.
+func LoadAddonsCached(al AddonList) []Addon {
+	saved := map[string]Manifest{}
+	if b, err := os.ReadFile(paths.ManifestsFile()); err == nil && json.Unmarshal(b, &saved) != nil {
+		saved = map[string]Manifest{}
+	}
+	out := LoadAddonsWith(al, saved)
+
+	keep := map[string]Manifest{}
+	for _, r := range al.Items {
+		if m, ok := saved[r.URL]; ok {
+			keep[r.URL] = m
+		}
+	}
+	for _, a := range out {
+		if a.Err == nil && !a.Saved {
+			keep[a.TransportURL] = a.Manifest
+		}
+	}
+	old, _ := json.Marshal(saved)
+	now, _ := json.Marshal(keep)
+	if !bytes.Equal(old, now) {
+		if b, err := json.Marshal(keep); err == nil {
+			jsonio.WriteAtomic(paths.ManifestsFile(), b, 0600)
+		}
+	}
 	return out
 }
 

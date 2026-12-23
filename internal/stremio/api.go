@@ -28,10 +28,16 @@ var HTTPClient = &http.Client{
 			KeepAlive:     30 * time.Second,
 			FallbackDelay: -1, // prefer IPv4
 		}).DialContext,
+		Proxy:               http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 	},
 }
+
+// HTTPError is a response with an error status.
+type HTTPError struct{ Code int }
+
+func (e *HTTPError) Error() string { return fmt.Sprintf("http %d", e.Code) }
 
 func GetJSON(u string, out any) error { return GetJSONTimeout(u, out, 0) }
 
@@ -61,7 +67,7 @@ func GetJSONTimeout(u string, out any, timeout time.Duration) error {
 	}
 	defer r.Body.Close()
 	if r.StatusCode >= 400 {
-		return fmt.Errorf("http %d", r.StatusCode)
+		return &HTTPError{Code: r.StatusCode}
 	}
 
 	// A dead or moved addon usually answers with a web page rather than a
