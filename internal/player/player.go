@@ -60,6 +60,20 @@ type StateMsg struct{ State State }
 type NoticeMsg struct{ Text string }
 type ErrMsg struct{ Err error }
 
+// ErrorClipMsg fires when a file too short to be the episode or film ends.
+// Addons serve short clips to report a dead link or debrid error; treating
+// one as watched would mark an episode seen that never played.
+type ErrorClipMsg struct{ Prev PlayRequest }
+
+// minFileLen is the shortest file taken to be what you picked. The longest
+// addon status clips are a few seconds; even a short film is minutes.
+const minFileLen = 180
+
+// isErrorClip reports whether a file of dur seconds is an addon's status clip.
+func isErrorClip(req *PlayRequest, dur float64) bool {
+	return req != nil && req.MediaType != "other" && dur > 0 && dur < minFileLen
+}
+
 // EpisodeEndedMsg fires when a queued episode plays to its end with nothing
 // lined up. The player never picks the next stream itself: it can't tell a
 // cached debrid result from one that needs downloading. The TUI decides: with
@@ -90,6 +104,7 @@ type State struct {
 	Duration  float64
 	QueuePos  int
 	QueueLen  int
+	ErrorClip bool // the file is an addon's status clip, not the video
 }
 
 func (s State) Frac() float64 {
@@ -166,6 +181,7 @@ type Player struct {
 	seekTo     float64                // pending resume seek, applied on file-loaded
 	lastSave   time.Time              // throttles history writes
 	lastEmit   int                    // last whole second pushed to the UI
+	clip       bool                   // already reacted to the current error clip
 }
 
 // New builds a player. addons says where to find the addons it may ask for
@@ -450,7 +466,7 @@ func (p *Player) gone() {
 	p.queued = nil
 	p.mu.Unlock()
 
-	if now != nil && st.Duration > 0 && st.Pos > 0 {
+	if now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && !isErrorClip(now, st.Duration) {
 		store.UpdatePosition(now.VideoID, st.Pos, st.Duration)
 	}
 	p.emit(StateMsg{})
@@ -672,12 +688,16 @@ func (p *Player) onProperty(name string, data any) {
 		}
 	}
 
+	p.state.ErrorClip = isErrorClip(p.now, p.state.Duration)
+	if p.state.ErrorClip && !p.replacing {
+		p.markErrorClip()
+	}
 	kindCmd = p.takeKindCommand()
 	st := p.state
 	now := p.now
 
 	// Throttle history writes to once a second.
-	save := now != nil && st.Duration > 0 && st.Pos > 0 && time.Since(p.lastSave) >= time.Second
+	save := now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && time.Since(p.lastSave) >= time.Second
 	if save {
 		p.lastSave = time.Now()
 	}
@@ -685,7 +705,7 @@ func (p *Player) onProperty(name string, data any) {
 	// Look ahead once we're far enough in.
 	prefetch := false
 	if now != nil && !p.prefetched && p.cfg.AutoNext &&
-		now.Queue.HasNext() && st.Duration > 0 &&
+		now.Queue.HasNext() && st.Duration > 0 && !st.ErrorClip &&
 		st.Duration-st.Pos <= format.PrefetchLead(st.Duration) {
 		p.prefetched = true
 		prefetch = true
@@ -1395,6 +1415,18 @@ func (p *Player) onEndFile(reason string) {
 		return
 	}
 
+	// Ended by itself or closed by you, a status clip goes no further.
+	if (reason == "eof" || reason == "quit") && (st.ErrorClip || isErrorClip(now, st.Duration)) {
+		p.mu.Lock()
+		p.markErrorClip()
+		p.state.Loading = false
+		p.state.ErrorClip = true
+		p.mu.Unlock()
+		p.emit(ErrorClipMsg{Prev: *now})
+		p.emit(StateMsg{State: p.State()})
+		return
+	}
+
 	// One push per file end, whichever branch below returns first. Off the
 	// read loop (sendAsync) and silent; an error end never finished anything
 	// to push.
@@ -1410,6 +1442,16 @@ func (p *Player) onEndFile(reason string) {
 
 	switch reason {
 	case "eof":
+		// mpv also reports a dropped connection as the end of the file. Save
+		// what was actually watched rather than pinning a truncated file as
+		// complete.
+		if st.Duration <= 0 || !format.IsWatchedAt(st.Pos, st.Duration) {
+			if st.Duration > 0 && st.Pos > 0 {
+				store.UpdatePosition(now.VideoID, st.Pos, st.Duration)
+			}
+			p.endEarly(*now, st.Pos)
+			return
+		}
 		// Watched in full — pin it at 100% so history is unambiguous.
 		store.UpdatePosition(now.VideoID, st.Duration, st.Duration)
 
@@ -1456,6 +1498,31 @@ func (p *Player) onEndFile(reason string) {
 	p.mu.Lock()
 	p.state.Loading = false
 	p.mu.Unlock()
+}
+
+// endEarly stops autoplay and reports where playback stopped so the user can
+// resume from the saved position.
+func (p *Player) endEarly(req PlayRequest, pos float64) {
+	p.mu.Lock()
+	p.queued = nil
+	p.state.NextLabel = ""
+	p.ended = true
+	p.state.Loading = false
+	p.mu.Unlock()
+	p.emit(ErrMsg{Err: fmt.Errorf("playback stopped early at %s — pick a stream to resume", format.Secs(pos))})
+	p.emit(StateMsg{State: p.State()})
+}
+
+// markErrorClip drops anything queued behind a status clip, once per file.
+// Callers hold the lock.
+func (p *Player) markErrorClip() {
+	if p.clip {
+		return
+	}
+	p.clip = true
+	p.queued = nil
+	p.state.NextLabel = ""
+	p.ended = true
 }
 
 // kindCommand is the setting's mpv command for what req is: anime, a movie
@@ -1527,6 +1594,7 @@ func (p *Player) play(req PlayRequest) tea.Msg {
 	p.restarted = false
 	p.prefetched = false
 	p.ended = false
+	p.clip = false
 	p.autoSubbed = false
 	p.subSeen = false
 	p.loadedAt = time.Time{}
@@ -1550,7 +1618,7 @@ func (p *Player) play(req PlayRequest) tea.Msg {
 	histMax := p.cfg.HistoryMax
 	p.mu.Unlock()
 
-	if prev != nil && prevSt.Duration > 0 && prevSt.Pos > 0 {
+	if prev != nil && prevSt.Duration > 0 && prevSt.Pos > 0 && !prevSt.ErrorClip && !isErrorClip(prev, prevSt.Duration) {
 		store.UpdatePosition(prev.VideoID, prevSt.Pos, prevSt.Duration)
 	}
 	if req.Entry.ID != "" {

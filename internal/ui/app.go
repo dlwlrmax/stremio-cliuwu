@@ -305,6 +305,10 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		ctx.player.Queue(req)
 		return a, tea.Batch(toast("up next — "+req.Label+" · picked for you"), playerStateCmd())
 
+	case player.ErrorClipMsg:
+		stremio.InvalidateStreams(m.Prev.VideoID) // so the list asks the addons again
+		return a, toastErr("that was an addon error clip (not cached or removed) — pick another stream")
+
 	case player.ErrMsg:
 		if m.Err != nil {
 			return a, toastErr(m.Err.Error())
