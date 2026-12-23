@@ -67,7 +67,10 @@ jobs:
           build windows amd64 stremio-cliuwu-windows-amd64.exe
           build darwin  arm64 stremio-cliuwu-darwin-arm64
 
-          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum stremio-cliuwu-* > checksums.txt
 
       - name: Create release
         uses: softprops/action-gh-release@v2
