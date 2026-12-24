@@ -69,6 +69,11 @@ type ErrorClipMsg struct{ Prev PlayRequest }
 // addon status clips are a few seconds; even a short film is minutes.
 const minFileLen = 180
 
+// progressSyncEvery is how often playback progress is pushed to a signed-in
+// Stremio account while a file is playing. Between pushes a crash loses at
+// most this window on other devices; local history still flushes every 2s.
+const progressSyncEvery = 30 * time.Second
+
 // isErrorClip reports whether a file of dur seconds is an addon's status clip.
 func isErrorClip(req *PlayRequest, dur float64) bool {
 	return req != nil && req.MediaType != "other" && dur > 0 && dur < minFileLen
@@ -180,6 +185,7 @@ type Player struct {
 	playGen    uint64                 // bumped on every play(); stale subtitle fetches drop out
 	seekTo     float64                // pending resume seek, applied on file-loaded
 	lastSave   time.Time              // throttles history writes
+	lastSync   time.Time              // throttles account progress syncs
 	lastEmit   int                    // last whole second pushed to the UI
 	clip       bool                   // already reacted to the current error clip
 }
@@ -457,6 +463,7 @@ func (p *Player) gone() {
 	}
 	now := p.now
 	st := p.state
+	autoSync := p.cfg.AutoSync
 	p.now = nil
 	p.state = State{}
 
@@ -469,6 +476,10 @@ func (p *Player) gone() {
 	if now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && !isErrorClip(now, st.Duration) {
 		store.UpdatePosition(now.VideoID, st.Pos, st.Duration)
 		store.FlushHistory()
+		if autoSync && now.VideoID != "" {
+			id := now.VideoID
+			p.sendAsync(func() { store.AutoSyncProgress(id) })
+		}
 	}
 	p.emit(StateMsg{})
 }
@@ -696,11 +707,19 @@ func (p *Player) onProperty(name string, data any) {
 	kindCmd = p.takeKindCommand()
 	st := p.state
 	now := p.now
+	videoID := ""
+	if now != nil {
+		videoID = now.VideoID
+	}
 
 	// Throttle history writes to once a second.
 	save := now != nil && st.Duration > 0 && st.Pos > 0 && !st.ErrorClip && time.Since(p.lastSave) >= time.Second
 	if save {
 		p.lastSave = time.Now()
+	}
+	syncNow := save && videoID != "" && p.cfg.AutoSync && time.Since(p.lastSync) >= progressSyncEvery
+	if syncNow {
+		p.lastSync = time.Now()
 	}
 
 	// Look ahead once we're far enough in.
@@ -719,10 +738,6 @@ func (p *Player) onProperty(name string, data any) {
 	if repaint {
 		p.lastEmit = sec
 	}
-	videoID := ""
-	if now != nil {
-		videoID = now.VideoID
-	}
 	p.mu.Unlock()
 
 	p.sendKindCommand(kindCmd)
@@ -736,7 +751,13 @@ func (p *Player) onProperty(name string, data any) {
 		p.sendAsync(func() { p.rememberAudioPick(audioGen, audioSeq, audioShow, audioAid) })
 	}
 	if save {
-		go store.UpdatePosition(videoID, st.Pos, st.Duration)
+		pushSync := syncNow
+		go func() {
+			store.UpdatePosition(videoID, st.Pos, st.Duration)
+			if pushSync {
+				store.AutoSyncProgress(videoID)
+			}
+		}()
 	}
 	if prefetch && now != nil {
 		p.emit(PrefetchNextMsg{Prev: *now})
@@ -1599,6 +1620,7 @@ func (p *Player) play(req PlayRequest) tea.Msg {
 	p.autoSubbed = false
 	p.subSeen = false
 	p.loadedAt = time.Time{}
+	p.lastSync = time.Now()
 	p.subPick.disarm()
 	p.audioPick.disarm()
 	p.playGen++    // invalidates any subtitle fetch still in flight

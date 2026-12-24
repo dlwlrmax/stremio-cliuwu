@@ -12,7 +12,7 @@ import (
 	"stremio-cliuwu/internal/paths"
 	"stremio-cliuwu/internal/stremio"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -557,32 +557,60 @@ type StremioSyncDoneMsg struct {
 // can drop its caches and rebuild the continue-watching row.
 type HistorySyncedMsg struct{}
 
-// syncBusy serialises the network syncs. A file ending can fire a push while
-// the boot pull or a manual sync is still in flight; overlapping passes would
-// both merge the same remote library and race each other's puts.
-var syncBusy atomic.Bool
+// syncMu serialises network syncs. An auto push waits for a running sync
+// rather than dropping newer progress; manual sync and login refuse to start
+// a second pass while one is already in flight.
+var syncMu sync.Mutex
+
+// syncAccountFunc is syncAccount in production, replaced in tests so they do
+// not need the network.
+var syncAccountFunc = syncAccount
+
+// autoSyncLocked runs one two-way sync. Callers hold syncMu.
+func autoSyncLocked() {
+	a := LoadAccount()
+	if a.AuthKey == "" {
+		return
+	}
+	_, _, _ = syncAccountFunc(a.AuthKey)
+}
 
 // AutoSyncPush pushes this device's history after a file ends. Callers check
 // the AutoSync setting first. It is silent on failure — the next manual sync
-// reports the counts — and skips if another sync owns the flag.
+// reports the counts.
 func AutoSyncPush() {
-	a := LoadAccount()
-	if a.AuthKey == "" || !syncBusy.CompareAndSwap(false, true) {
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	autoSyncLocked()
+}
+
+// AutoSyncProgress pushes playback progress while a file is still playing.
+// It stamps the local sync clock first so the in-progress position beats the
+// server's older copy, then syncs like a normal auto push.
+func AutoSyncProgress(videoID string) {
+	if videoID == "" || !CfgNow().AutoSync {
 		return
 	}
-	defer syncBusy.Store(false)
-	_, _, _ = syncAccount(a.AuthKey)
+	if LoadAccount().AuthKey == "" {
+		return
+	}
+	MarkPositionFinal(videoID)
+	syncMu.Lock()
+	defer syncMu.Unlock()
+	autoSyncLocked()
 }
 
 // AutoSyncPull runs the boot sync once the app is up and tells the UI when a
 // pull landed so continue watching picks it up. Silent on failure.
 func AutoSyncPull(prog *tea.Program) {
+	syncMu.Lock()
 	a := LoadAccount()
-	if a.AuthKey == "" || !syncBusy.CompareAndSwap(false, true) {
+	if a.AuthKey == "" {
+		syncMu.Unlock()
 		return
 	}
-	_, _, err := syncAccount(a.AuthKey)
-	syncBusy.Store(false)
+	_, _, err := syncAccountFunc(a.AuthKey)
+	syncMu.Unlock()
 	if err == nil {
 		prog.Send(HistorySyncedMsg{})
 	}
@@ -599,11 +627,11 @@ func StremioLoginCmd(email, password string) tea.Cmd {
 		if err := SaveAccount(a); err != nil {
 			return StremioSyncDoneMsg{Err: err}
 		}
-		if !syncBusy.CompareAndSwap(false, true) {
+		if !syncMu.TryLock() {
 			return StremioSyncDoneMsg{SignedIn: true, Email: a.Email}
 		}
-		pulled, pushed, err := syncAccount(a.AuthKey)
-		syncBusy.Store(false)
+		pulled, pushed, err := syncAccountFunc(a.AuthKey)
+		syncMu.Unlock()
 		return StremioSyncDoneMsg{Pulled: pulled, Pushed: pushed, Err: err, SignedIn: true, Email: a.Email}
 	}
 }
@@ -615,11 +643,11 @@ func StremioSyncCmd() tea.Cmd {
 		if a.AuthKey == "" {
 			return StremioSyncDoneMsg{Err: fmt.Errorf("not signed in")}
 		}
-		if !syncBusy.CompareAndSwap(false, true) {
+		if !syncMu.TryLock() {
 			return StremioSyncDoneMsg{Err: fmt.Errorf("sync already running")}
 		}
-		pulled, pushed, err := syncAccount(a.AuthKey)
-		syncBusy.Store(false)
+		pulled, pushed, err := syncAccountFunc(a.AuthKey)
+		syncMu.Unlock()
 		return StremioSyncDoneMsg{Pulled: pulled, Pushed: pushed, Err: err}
 	}
 }

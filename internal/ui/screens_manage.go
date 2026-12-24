@@ -820,7 +820,7 @@ func (s *settingsScreen) rebuild() {
 			},
 			settingRow{
 				label: "auto-sync",
-				sub:   "push and pull watch history in the background",
+				sub:   "push and pull watch history — progress syncs every 30s while playing",
 				badge: onOff(c.AutoSync),
 				act: func() tea.Cmd {
 					ctx.cfg.AutoSync = !ctx.cfg.AutoSync
