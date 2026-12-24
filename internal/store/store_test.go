@@ -2,6 +2,7 @@ package store
 
 import (
 	"os"
+	"path/filepath"
 	"stremio-cliuwu/internal/paths"
 	"strings"
 	"testing"
@@ -169,5 +170,59 @@ func TestMarkPositionFinalFlushesToDisk(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"p":42`) {
 		t.Fatalf("final position missing from disk: %s", b)
+	}
+}
+
+func TestLoadConfigBackfillsForkDefaultsInUpstreamConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	oldCfg := CfgNow()
+	t.Cleanup(func() { PublishCfg(oldCfg) })
+
+	p := paths.CfgFile()
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Shaped like a config written by upstream v0.6.9.6: same version 17,
+	// upstream field names, none of the fork-only fields.
+	raw := `{"version":17,"auto_next":true,"autoplay":false,"next_season":false,"retry_loads":false,"update_checks":true}`
+	if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := LoadConfig()
+	if !c.AutoPlayNext {
+		t.Error("AutoPlayNext = false, want fork default true")
+	}
+	if !c.AutoSync || !c.AutoSubtitle || c.AudioLang != "jpn,chi,eng" {
+		t.Errorf("fork defaults not backfilled: sync=%v subtitle=%v audio=%q", c.AutoSync, c.AutoSubtitle, c.AudioLang)
+	}
+	saved, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"auto_play_next": true`, `"auto_sync": true`, `"auto_subtitle": true`, `"audio_lang": "jpn,chi,eng"`} {
+		if !strings.Contains(string(saved), key) {
+			t.Errorf("saved config missing %s:\n%s", key, saved)
+		}
+	}
+}
+
+func TestLoadConfigKeepsExplicitForkFalseValues(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	oldCfg := CfgNow()
+	t.Cleanup(func() { PublishCfg(oldCfg) })
+
+	p := paths.CfgFile()
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"version":17,"auto_play_next":false,"auto_sync":false,"auto_subtitle":false,"audio_lang":""}`
+	if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := LoadConfig()
+	if c.AutoPlayNext || c.AutoSync || c.AutoSubtitle || c.AudioLang != "" {
+		t.Errorf("explicit settings overwritten: %+v", c)
 	}
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,12 +13,48 @@ import (
 
 func LoadConfig() AppConfig {
 	var c AppConfig
-	jsonio.Read(paths.CfgFile(), &c) // missing or corrupt file → zero value, defaults below
+	backfilled := false
+	if b, err := os.ReadFile(paths.CfgFile()); err == nil {
+		if err := json.Unmarshal(b, &c); err != nil {
+			jsonio.Quarantine(paths.CfgFile())
+		} else {
+			var present map[string]json.RawMessage
+			if json.Unmarshal(b, &present) == nil {
+				backfilled = backfillForkDefaults(&c, present)
+			}
+		}
+	}
 
-	if c.SetDefaults() {
+	if c.SetDefaults() || backfilled {
 		SaveConfig(c) // write the upgrade back so it only happens once
 	}
 	return c
+}
+
+// backfillForkDefaults fills fields this fork had added when reading a config
+// written before they existed. Version numbers alone are not enough: an
+// upstream config can carry the same version while lacking fork-only fields,
+// and encoding/json leaves absent bools false instead of their on-by-default
+// values. A field that is present, even as false or "", was a user choice.
+func backfillForkDefaults(c *AppConfig, present map[string]json.RawMessage) bool {
+	changed := false
+	if _, ok := present["auto_subtitle"]; !ok {
+		c.AutoSubtitle = true
+		changed = true
+	}
+	if _, ok := present["auto_sync"]; !ok {
+		c.AutoSync = true
+		changed = true
+	}
+	if _, ok := present["auto_play_next"]; !ok {
+		c.AutoPlayNext = true
+		changed = true
+	}
+	if _, ok := present["audio_lang"]; !ok {
+		c.AudioLang = "jpn,chi,eng"
+		changed = true
+	}
+	return changed
 }
 
 // cfgSnap is the config as of the last save, for goroutines.
